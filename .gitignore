@@ -38,3 +38,7 @@ android/.idea/
 android/*.iml
 *.apk
 *.aab
+
+# Expo
+.expo/
+web-build/

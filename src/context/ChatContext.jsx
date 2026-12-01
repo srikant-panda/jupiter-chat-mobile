@@ -7,24 +7,20 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
-import { useNavigate, useLocation, useMatch } from "react-router-dom";
-import * as api from "../api";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as api from "../api/client";
 import { useAuth } from "./AuthContext";
 
 const ChatContext = createContext(null);
 
-export const DEFAULT_MODEL =
-  import.meta.env.VITE_DEFAULT_MODEL || "free";
-export const MODELS = (import.meta.env.VITE_MODELS || DEFAULT_MODEL)
-  .split(",")
-  .map((x) => x.trim())
-  .filter(Boolean);
+export const DEFAULT_MODEL = "free";
+export const MODELS = [DEFAULT_MODEL];
 
 export const MODEL_METADATA = {
   free: {
     name: "Jupiter Auto",
     provider: "Auto (Multi-Provider)",
-    desc: "Dynamic multi-provider failover (Groq → OpenRouter → Gemini)",
+    desc: "Dynamic multi-provider failover (Groq -> OpenRouter -> Gemini)",
     badge: "Auto",
     speed: "Ultra Fast",
   },
@@ -35,72 +31,63 @@ export const MODEL_METADATA = {
     badge: "Free",
     speed: "Fast",
   },
-  "google/gemini-2.0-flash": {
-    name: "Gemini 2.0 Flash",
-    provider: "Google",
-    desc: "State of the art multimodal & speed",
-    badge: "Fast",
-    speed: "Instant",
-  },
-  "openai/gpt-4o-mini": {
-    name: "GPT-4o Mini",
-    provider: "OpenAI",
-    desc: "Lightweight, smart & capable model",
-    badge: "Smart",
-    speed: "Very Fast",
-  },
-  "anthropic/claude-3-haiku": {
-    name: "Claude 3 Haiku",
-    provider: "Anthropic",
-    desc: "Quick, concise, and nuanced writing",
-    badge: "Quick",
-    speed: "Fast",
-  },
 };
 
-export function ChatProvider({ children }) {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const matchDirect = useMatch("/:chatId");
-  const matchChat = useMatch("/chat/:chatId");
-  const rawChatId = matchDirect?.params?.chatId || matchChat?.params?.chatId;
-  const chatId =
-    rawChatId &&
-    !["temporary", "share", "auth", "chat", "login", "register", "landing", "settings"].includes(
-      rawChatId
-    )
-      ? rawChatId
-      : undefined;
+const STORAGE_MODEL = "jupiter-chat.model";
+const STORAGE_WEB_SEARCH = "jupiter-chat.webSearch";
 
-  const { user, requestAuth } = useAuth();
-  const isAuthenticated = Boolean(user);
+export function ChatProvider({ children }) {
+  const { user, requestAuth, loading: authLoading } = useAuth();
   const userRef = useRef(user);
   userRef.current = user;
 
   const [chats, setChats] = useState([]);
+  const [activeChatId, setActiveChatId] = useState(null);
   const [messages, setMessages] = useState([]);
-  const [loadingChats, setLoadingChats] = useState(Boolean(user));
+  const [temporaryMessages, setTemporaryMessages] = useState([]);
+  const [isTemporaryChat, setIsTemporaryChat] = useState(false);
+
+  const [loadingChats, setLoadingChats] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const [model, setModel] = useState(
-    () => localStorage.getItem("jupiter-chat.model") || DEFAULT_MODEL
-  );
-  const [webSearch, setWebSearch] = useState(
-    () => localStorage.getItem("jupiter-chat.webSearch") === "true"
-  );
+  const [model, setModel] = useState(DEFAULT_MODEL);
+  const [webSearch, setWebSearch] = useState(false);
+  const [modelMetadata, setModelMetadata] = useState(MODEL_METADATA);
+  const [activeModels, setActiveModels] = useState(MODELS);
+
+  const [drafts, setDrafts] = useState({});
+  const [newChatNonce, setNewChatNonce] = useState(0);
+  const streamsRef = useRef(new Map());
+  const skipLoadChatIdRef = useRef(null);
+  const [streamingChatIds, setStreamingChatIds] = useState(new Set());
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [savedModel, savedSearch] = await Promise.all([
+          AsyncStorage.getItem(STORAGE_MODEL),
+          AsyncStorage.getItem(STORAGE_WEB_SEARCH),
+        ]);
+        if (savedModel) setModel(savedModel);
+        if (savedSearch !== null) setWebSearch(savedSearch === "true");
+      } catch {}
+    })();
+  }, []);
+
+  useEffect(() => {
+    AsyncStorage.setItem(STORAGE_MODEL, model).catch(() => {});
+  }, [model]);
 
   const toggleWebSearch = useCallback(() => {
     setWebSearch((prev) => {
       const next = !prev;
-      localStorage.setItem("jupiter-chat.webSearch", String(next));
+      AsyncStorage.setItem(STORAGE_WEB_SEARCH, String(next)).catch(() => {});
       return next;
     });
   }, []);
-  const [modelMetadata, setModelMetadata] = useState(MODEL_METADATA);
-  const [activeModels, setActiveModels] = useState(MODELS);
 
   const loadModels = useCallback(async () => {
     try {
@@ -119,28 +106,77 @@ export function ChatProvider({ children }) {
           };
         });
         setModelMetadata(meta);
-        setModel((current) => {
-          if (ids.includes(current)) return current;
-          return res.defaultModel || ids[0] || DEFAULT_MODEL;
-        });
+        setModel((current) =>
+          ids.includes(current)
+            ? current
+            : res.defaultModel || ids[0] || DEFAULT_MODEL
+        );
       }
-    } catch (err) {
-      console.warn("[MobileChatContext] Could not load models:", err.message);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!authLoading) loadModels();
+  }, [authLoading, loadModels]);
+
+  const loadChats = useCallback(async () => {
+    if (!userRef.current) {
+      setChats([]);
+      setLoadingChats(false);
+      return;
+    }
+    setLoadingChats(true);
+    try {
+      const list = await api.getRecentChats();
+      setChats(list);
+    } catch {
+    } finally {
+      setLoadingChats(false);
     }
   }, []);
 
   useEffect(() => {
-    loadModels();
-  }, [loadModels]);
+    if (!authLoading) loadChats();
+  }, [authLoading, user, loadChats]);
 
-  const [drafts, setDrafts] = useState({});
-  const [newChatNonce, setNewChatNonce] = useState(0);
-  const streamsRef = useRef(new Map());
-  const viewRef = useRef(chatId);
-  const [streamingChatIds, setStreamingChatIds] = useState(new Set());
+  useEffect(() => {
+    if (isTemporaryChat) return;
+    if (!activeChatId) {
+      setMessages([]);
+      setLoadingMessages(false);
+      return;
+    }
+    if (skipLoadChatIdRef.current === String(activeChatId)) {
+      skipLoadChatIdRef.current = null;
+      return;
+    }
 
-  viewRef.current = chatId;
-  const currentKey = chatId ? String(chatId) : `new:${newChatNonce}`;
+    let cancelled = false;
+    setLoadingMessages(true);
+    setError("");
+
+    api
+      .getMessages(activeChatId)
+      .then((data) => {
+        if (!cancelled) setMessages(data);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message || "Failed to load messages.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMessages(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChatId, isTemporaryChat]);
+
+  const currentKey = isTemporaryChat
+    ? "temporary"
+    : activeChatId
+    ? String(activeChatId)
+    : `new:${newChatNonce}`;
   const draft = drafts[currentKey] || "";
 
   const setDraft = useCallback(
@@ -150,105 +186,76 @@ export function ChatProvider({ children }) {
     [currentKey]
   );
 
-  useEffect(() => {
-    localStorage.setItem("jupiter-chat.model", model);
-  }, [model]);
-
-  // Load chat list when user is authenticated
-  const loadChats = useCallback(async () => {
-    if (!user) {
-      setChats([]);
-      setLoadingChats(false);
-      return;
-    }
-    setLoadingChats(true);
-    try {
-      const list = await api.getRecentChats();
-      setChats(list);
-    } catch (err) {
-      console.warn("Failed to load chats:", err);
-    } finally {
-      setLoadingChats(false);
-    }
-  }, [user]);
-
-  useEffect(() => {
-    loadChats();
-  }, [loadChats]);
-
-  // Load messages when chatId changes
-  useEffect(() => {
-    if (!chatId) {
-      setMessages([]);
-      setLoadingMessages(false);
-      return;
-    }
-
-    let cancelled = false;
-    setLoadingMessages(true);
-    setError("");
-
-    api
-      .getMessages(chatId)
-      .then((data) => {
-        if (!cancelled) {
-          setMessages(data);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err.message || "Failed to load messages.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingMessages(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [chatId]);
+  const visibleMessages = isTemporaryChat ? temporaryMessages : messages;
 
   const activeChat = useMemo(() => {
-    if (!chatId) return streamingChatIds.has("new") ? chats[0] || null : null;
-    return chats.find((c) => String(c._id) === String(chatId)) || null;
-  }, [chats, chatId, streamingChatIds]);
+    if (isTemporaryChat || !activeChatId) return null;
+    return chats.find((c) => String(c._id) === String(activeChatId)) || null;
+  }, [chats, activeChatId, isTemporaryChat]);
 
-  const isSending = useMemo(() => {
-    const key = chatId ? String(chatId) : "new";
-    return streamingChatIds.has(key);
-  }, [chatId, streamingChatIds]);
+  const streamKeyForCurrent = isTemporaryChat
+    ? "temporary"
+    : activeChatId
+    ? String(activeChatId)
+    : "new";
+
+  const isSending = streamingChatIds.has(streamKeyForCurrent);
+
+  const selectChat = useCallback((id) => {
+    setIsTemporaryChat(false);
+    setActiveChatId(id);
+  }, []);
 
   const newChat = useCallback(() => {
+    setIsTemporaryChat(false);
+    setActiveChatId(null);
+    setMessages([]);
     setNewChatNonce((n) => n + 1);
-    navigate("/");
-  }, [navigate]);
+  }, []);
+
+  const toggleTemporaryChat = useCallback(() => {
+    setIsTemporaryChat((prev) => {
+      const next = !prev;
+      if (next) {
+        setTemporaryMessages([]);
+      }
+      return next;
+    });
+  }, []);
 
   const stopStreaming = useCallback(() => {
-    const key = chatId ? String(chatId) : "new";
-    const controller = streamsRef.current.get(key);
+    const controller = streamsRef.current.get(streamKeyForCurrent);
     if (controller) {
       controller.abort();
-      streamsRef.current.delete(key);
+      streamsRef.current.delete(streamKeyForCurrent);
     }
     setStreamingChatIds((prev) => {
       const next = new Set(prev);
-      next.delete(key);
+      next.delete(streamKeyForCurrent);
       return next;
     });
-  }, [chatId]);
+  }, [streamKeyForCurrent]);
 
   const send = useCallback(
     async (text) => {
       const prompt = (text || "").trim();
       if (!prompt) return;
-      if (!userRef.current) { requestAuth("login"); return; }
-      if (streamsRef.current.has(chatId ? String(chatId) : "new")) return;
+      if (!userRef.current) {
+        requestAuth("login");
+        return;
+      }
 
-      const streamKey = chatId ? String(chatId) : "new";
+      const tempMode = isTemporaryChat;
+      const streamKey = tempMode
+        ? "temporary"
+        : activeChatId
+        ? String(activeChatId)
+        : "new";
+
+      if (streamsRef.current.has(streamKey)) return;
+
       const abortController = new AbortController();
       streamsRef.current.set(streamKey, abortController);
-
       setStreamingChatIds((prev) => new Set(prev).add(streamKey));
       setError("");
 
@@ -272,7 +279,14 @@ export function ChatProvider({ children }) {
         createdAt: new Date().toISOString(),
       };
 
-      setMessages((prev) => [...prev, userMessage, placeholderAssistant]);
+      const setTargetMessages = tempMode ? setTemporaryMessages : setMessages;
+      const historySnapshot = tempMode
+        ? temporaryMessages
+            .filter((m) => !m.error && m.content)
+            .map(({ role, content }) => ({ role, content }))
+        : [];
+
+      setTargetMessages((prev) => [...prev, userMessage, placeholderAssistant]);
 
       let accumulatedContent = "";
       let accumulatedReasoning = "";
@@ -281,9 +295,11 @@ export function ChatProvider({ children }) {
       try {
         await api.streamMessage({
           content: prompt,
-          chatId,
+          chatId: tempMode ? undefined : activeChatId,
           model,
           webSearch,
+          temporary: tempMode,
+          history: historySnapshot,
           signal: abortController.signal,
           onEvent: (event, payload) => {
             if (event === "reasoning") {
@@ -293,7 +309,7 @@ export function ChatProvider({ children }) {
                   ? payload
                   : payload?.text || payload?.reasoning || "";
               accumulatedReasoning = reset ? piece : accumulatedReasoning + piece;
-              setMessages((prev) =>
+              setTargetMessages((prev) =>
                 prev.map((msg) =>
                   msg._id === assistantMsgId
                     ? { ...msg, reasoning: accumulatedReasoning, streaming: true }
@@ -306,30 +322,53 @@ export function ChatProvider({ children }) {
                   ? payload
                   : payload?.text || payload?.content || "";
               accumulatedContent += piece;
-              setMessages((prev) =>
-                prev.map((msg) =>
-                  msg._id === assistantMsgId
-                    ? { ...msg, content: accumulatedContent, reasoning: accumulatedReasoning, streaming: true }
-                    : msg
-                )
-              );
-            } else if (event === "chat" || event === "chatId" || event === "chat_created") {
-              const id = payload?.chatId || payload?.id;
-              if (id) {
-                newServerChatId = id;
-                setChats(prev => [{ _id: id, topic: payload.topic || prompt.slice(0, 40), model, updatedAt: new Date().toISOString() }, ...prev.filter(c => String(c._id) !== String(id))]);
-              }
-            } else if (event === "done" || event === "finish") {
-              if (payload?.chatId) {
-                newServerChatId = payload.chatId;
-                setChats(prev => prev.map(c => String(c._id) === String(payload.chatId) ? { ...c, topic: payload.topic || c.topic } : c));
-              }
-              setMessages((prev) =>
+              setTargetMessages((prev) =>
                 prev.map((msg) =>
                   msg._id === assistantMsgId
                     ? {
                         ...msg,
-                        content: payload?.reply || payload?.content || accumulatedContent,
+                        content: accumulatedContent,
+                        reasoning: accumulatedReasoning,
+                        streaming: true,
+                      }
+                    : msg
+                )
+              );
+            } else if (
+              !tempMode &&
+              (event === "chat" || event === "chatId" || event === "chat_created")
+            ) {
+              const id = payload?.chatId || payload?.id;
+              if (id) {
+                newServerChatId = id;
+                setChats((prev) => [
+                  {
+                    _id: id,
+                    topic: payload.topic || prompt.slice(0, 40),
+                    model,
+                    updatedAt: new Date().toISOString(),
+                  },
+                  ...prev.filter((c) => String(c._id) !== String(id)),
+                ]);
+              }
+            } else if (event === "done" || event === "finish") {
+              if (!tempMode && payload?.chatId) {
+                newServerChatId = payload.chatId;
+                setChats((prev) =>
+                  prev.map((c) =>
+                    String(c._id) === String(payload.chatId)
+                      ? { ...c, topic: payload.topic || c.topic }
+                      : c
+                  )
+                );
+              }
+              setTargetMessages((prev) =>
+                prev.map((msg) =>
+                  msg._id === assistantMsgId
+                    ? {
+                        ...msg,
+                        content:
+                          payload?.reply || payload?.content || accumulatedContent,
                         reasoning: payload?.reasoning || accumulatedReasoning,
                         streaming: false,
                         usage: payload?.usage,
@@ -346,7 +385,7 @@ export function ChatProvider({ children }) {
       } catch (err) {
         if (err.name !== "AbortError") {
           setError(err.message || "Failed to send message.");
-          setMessages((prev) =>
+          setTargetMessages((prev) =>
             prev.map((msg) =>
               msg._id === assistantMsgId
                 ? {
@@ -360,6 +399,12 @@ export function ChatProvider({ children }) {
                 : msg
             )
           );
+        } else {
+          setTargetMessages((prev) =>
+            prev.map((msg) =>
+              msg._id === assistantMsgId ? { ...msg, streaming: false } : msg
+            )
+          );
         }
       } finally {
         streamsRef.current.delete(streamKey);
@@ -369,16 +414,26 @@ export function ChatProvider({ children }) {
           return next;
         });
 
-        // If new chat was created, refresh chats and navigate
-        if (newServerChatId && (!chatId || String(chatId) !== String(newServerChatId))) {
-          await loadChats();
-          navigate(`/chat/${newServerChatId}`, { replace: true });
-        } else if (chatId) {
-          loadChats();
+        if (!tempMode) {
+          if (newServerChatId && String(activeChatId) !== String(newServerChatId)) {
+            skipLoadChatIdRef.current = String(newServerChatId);
+            setActiveChatId(newServerChatId);
+            loadChats();
+          } else if (activeChatId) {
+            loadChats();
+          }
         }
       }
     },
-    [chatId, model, loadChats, navigate]
+    [
+      activeChatId,
+      isTemporaryChat,
+      temporaryMessages,
+      model,
+      webSearch,
+      loadChats,
+      requestAuth,
+    ]
   );
 
   const handleDeleteChat = useCallback(
@@ -386,20 +441,19 @@ export function ChatProvider({ children }) {
       try {
         await api.deleteChat(idToDelete);
         setChats((prev) => prev.filter((c) => String(c._id) !== String(idToDelete)));
-        if (String(chatId) === String(idToDelete)) {
+        if (String(activeChatId) === String(idToDelete)) {
           newChat();
         }
       } catch (err) {
         setError(err.message || "Failed to delete chat.");
       }
     },
-    [chatId, newChat]
+    [activeChatId, newChat]
   );
 
   const clearAllChats = useCallback(async () => {
     try {
-      const deletePromises = chats.map((c) => api.deleteChat(c._id));
-      await Promise.allSettled(deletePromises);
+      await Promise.allSettled(chats.map((c) => api.deleteChat(c._id)));
       setChats([]);
       newChat();
     } catch (err) {
@@ -408,9 +462,8 @@ export function ChatProvider({ children }) {
   }, [chats, newChat]);
 
   const editUserMessage = useCallback(
-    async (msgId, newText) => {
-      // Find message and re-send
-      send(newText);
+    async (_msgId, newText) => {
+      await send(newText);
       return true;
     },
     [send]
@@ -421,8 +474,9 @@ export function ChatProvider({ children }) {
       value={{
         chats,
         activeChat,
-        activeChatId: chatId,
-        messages,
+        activeChatId,
+        selectChat,
+        messages: visibleMessages,
         loadingChats,
         loadingMessages,
         error,
@@ -430,7 +484,6 @@ export function ChatProvider({ children }) {
         model,
         setModel,
         webSearch,
-        setWebSearch,
         toggleWebSearch,
         MODELS: activeModels,
         MODEL_METADATA: modelMetadata,
@@ -439,7 +492,8 @@ export function ChatProvider({ children }) {
         send,
         stopStreaming,
         isSending,
-        streamingChatIds,
+        isTemporaryChat,
+        toggleTemporaryChat,
         newChat,
         searchQuery,
         setSearchQuery,
@@ -457,9 +511,7 @@ export function ChatProvider({ children }) {
 }
 
 export function useChat() {
-  const context = useContext(ChatContext);
-  if (!context) {
-    throw new Error("useChat must be used within a ChatProvider");
-  }
-  return context;
+  const ctx = useContext(ChatContext);
+  if (!ctx) throw new Error("useChat must be used within a ChatProvider");
+  return ctx;
 }

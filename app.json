@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "Jupiter AI",
+    "slug": "jupiter-ai",
+    "version": "3.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "jupiterchat",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "com.jupiter.chat",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#07080b"
+      },
+      "permissions": [
+        "INTERNET"
+      ]
+    },
+    "plugins": [
+      "expo-web-browser",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "expo-sharing",
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#07080b"
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "56bbddf4-7058-496a-87e7-24013f0688b1"
+      }
+    }
+  }
+}

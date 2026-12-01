@@ -1,0 +1,35 @@
+{
+  "cli": {
+    "version": ">= 27.11.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://jupiter-chat-backend.onrender.com/api",
+        "EXPO_PUBLIC_SHARE_URL": "https://jupiter-chat-frontend.vercel.app"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://jupiter-chat-backend.onrender.com/api",
+        "EXPO_PUBLIC_SHARE_URL": "https://jupiter-chat-frontend.vercel.app"
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

@@ -5,7 +5,11 @@ import React, {
   useEffect,
   useCallback,
 } from "react";
-import * as api from "../api";
+import * as WebBrowser from "expo-web-browser";
+import * as Linking from "expo-linking";
+import * as api from "../api/client";
+
+WebBrowser.maybeCompleteAuthSession();
 
 const AuthContext = createContext(null);
 
@@ -14,7 +18,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [needsAge, setNeedsAge] = useState(false);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
-  const [authSheetMode, setAuthSheetMode] = useState("login"); // 'login' | 'signup'
+  const [authSheetMode, setAuthSheetMode] = useState("login");
 
   const refreshUser = useCallback(async () => {
     try {
@@ -28,7 +32,7 @@ export function AuthProvider({ children }) {
       if (api.isAgeRequiredError(err)) {
         setNeedsAge(true);
       } else {
-        api.setAccessToken("");
+        await api.setTokens("", "");
         setUser(null);
       }
     }
@@ -37,6 +41,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     (async () => {
       try {
+        await api.initApiStorage();
         await refreshUser();
       } finally {
         setLoading(false);
@@ -49,9 +54,7 @@ export function AuthProvider({ children }) {
     setAuthSheetOpen(true);
   };
 
-  const closeAuthModal = () => {
-    setAuthSheetOpen(false);
-  };
+  const closeAuthModal = () => setAuthSheetOpen(false);
 
   const login = async (email, password) => {
     const data = await api.login(email, password);
@@ -69,6 +72,23 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  const startGoogleLogin = async () => {
+    const redirectUri = Linking.createURL("auth/callback");
+    const authUrl = api.getGoogleLoginUrl(redirectUri);
+    const res = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
+    if (res.type === "success" && res.url) {
+      const parsed = Linking.parse(res.url);
+      const code = parsed.queryParams?.code;
+      const provider = parsed.queryParams?.provider || "google";
+      if (!code) {
+        throw new Error("No authentication code returned from Google.");
+      }
+      await api.exchangeOAuthCode(String(code), String(provider));
+      await refreshUser();
+      closeAuthModal();
+    }
+  };
+
   const logout = async () => {
     try {
       await api.logout();
@@ -81,7 +101,7 @@ export function AuthProvider({ children }) {
     try {
       await api.deleteUserAccount();
     } finally {
-      api.setAccessToken("");
+      await api.setTokens("", "");
       setUser(null);
     }
   };
@@ -111,7 +131,7 @@ export function AuthProvider({ children }) {
         deleteAccount,
         refreshUser,
         completeAgeVerification,
-        startGoogleLogin: api.startGoogleLogin,
+        startGoogleLogin,
       }}
     >
       {children}
@@ -120,9 +140,7 @@ export function AuthProvider({ children }) {
 }
 
 export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
-  return context;
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used within an AuthProvider");
+  return ctx;
 }

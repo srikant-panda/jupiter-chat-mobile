@@ -1,134 +1,102 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from "react";
+import { useColorScheme } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Haptics from "expo-haptics";
+import { THEMES, ACCENTS, FONT_SIZES, resolvePalette } from "../theme/tokens";
 
 const ThemeContext = createContext(null);
 
-export const THEMES = [
-  { id: "dark", name: "Dark", desc: "Pure OLED solid black" },
-  { id: "midnight", name: "Midnight", desc: "Deep navy charcoal" },
-  { id: "aurora", name: "Aurora", desc: "Cosmic deep space" },
-  { id: "light", name: "Light", desc: "Crisp white interface" },
-];
-
-export const ACCENTS = [
-  { id: "blue", name: "Blue", color: "#2563eb" },
-  { id: "cyan", name: "Cyan", color: "#06b6d4" },
-  { id: "violet", name: "Violet", color: "#8b5cf6" },
-  { id: "amber", name: "Amber", color: "#f59e0b" },
-  { id: "rose", name: "Rose", color: "#f43f5e" },
-];
-
-export const FONT_SIZES = [
-  { id: 14, label: "Compact", px: 14 },
-  { id: 16, label: "Default", px: 16 },
-  { id: 18, label: "Large", px: 18 },
-  { id: 20, label: "Extra Large", px: 20 },
-];
+const KEYS = {
+  THEME: "jupiter-chat.theme",
+  ACCENT: "jupiter-chat.accent",
+  FONT_SIZE: "jupiter-chat.fontSize",
+  CODE_HL: "jupiter-chat.codeHighlighting",
+  HAPTICS: "jupiter-chat.haptics",
+  STREAM_ANIM: "jupiter-chat.streamAnim",
+};
 
 export function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState(
-    () => localStorage.getItem("jupiter-chat.theme") || "dark"
-  );
-  const [accent, setAccent] = useState(
-    () => localStorage.getItem("jupiter-chat.accent") || "blue"
-  );
-  const [fontSize, setFontSize] = useState(() => {
-    const saved = Number(localStorage.getItem("jupiter-chat.fontSize"));
-    return saved && [14, 16, 18, 20].includes(saved) ? saved : 16;
-  });
-  const [codeHighlighting, setCodeHighlighting] = useState(() => {
-    const saved = localStorage.getItem("jupiter-chat.codeHighlighting");
-    return saved !== null ? saved === "true" : true;
-  });
-  const [dictationEnabled, setDictationEnabled] = useState(() => {
-    return localStorage.getItem("jupiter-chat.dictation") === "true";
-  });
-  const [hapticsEnabled, setHapticsEnabled] = useState(() => {
-    const saved = localStorage.getItem("jupiter-chat.haptics");
-    return saved !== null ? saved === "true" : true;
-  });
-  const [streamAnimation, setStreamAnimation] = useState(() => {
-    const saved = localStorage.getItem("jupiter-chat.streamAnim");
-    return saved !== null ? saved === "true" : true;
-  });
+  const systemScheme = useColorScheme();
+  const [theme, setTheme] = useState("dark");
+  const [accent, setAccent] = useState("blue");
+  const [fontSize, setFontSize] = useState(16);
+  const [codeHighlighting, setCodeHighlighting] = useState(true);
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
+  const [streamAnimation, setStreamAnimation] = useState(true);
 
-  // Apply theme to document
   useEffect(() => {
-    const root = document.documentElement;
-    const applyTheme = () => {
-      const resolved =
-        theme === "system"
-          ? window.matchMedia("(prefers-color-scheme: light)").matches
-            ? "light"
-            : "dark"
-          : theme;
-      root.dataset.theme = resolved;
+    (async () => {
+      try {
+        const [t, a, fs, ch, hp, sa] = await Promise.all([
+          AsyncStorage.getItem(KEYS.THEME),
+          AsyncStorage.getItem(KEYS.ACCENT),
+          AsyncStorage.getItem(KEYS.FONT_SIZE),
+          AsyncStorage.getItem(KEYS.CODE_HL),
+          AsyncStorage.getItem(KEYS.HAPTICS),
+          AsyncStorage.getItem(KEYS.STREAM_ANIM),
+        ]);
+        if (t) setTheme(t);
+        if (a) setAccent(a);
+        const parsedFs = Number(fs);
+        if ([14, 16, 18, 20].includes(parsedFs)) setFontSize(parsedFs);
+        if (ch !== null) setCodeHighlighting(ch === "true");
+        if (hp !== null) setHapticsEnabled(hp === "true");
+        if (sa !== null) setStreamAnimation(sa === "true");
+      } catch {}
+    })();
+  }, []);
 
-      // Update meta theme-color for mobile status bar
-      const metaThemeColor = document.querySelector("meta[name='theme-color']");
-      if (metaThemeColor) {
-        metaThemeColor.setAttribute(
-          "content",
-          resolved === "light" ? "#ffffff" : "#000000"
-        );
-      }
-    };
-
-    applyTheme();
-    localStorage.setItem("jupiter-chat.theme", theme);
-
-    if (theme === "system") {
-      const media = window.matchMedia("(prefers-color-scheme: light)");
-      const handler = () => applyTheme();
-      media.addEventListener?.("change", handler);
-      return () => media.removeEventListener?.("change", handler);
-    }
+  useEffect(() => {
+    AsyncStorage.setItem(KEYS.THEME, theme).catch(() => {});
   }, [theme]);
 
-  // Apply accent
   useEffect(() => {
-    document.documentElement.dataset.accent = accent;
-    localStorage.setItem("jupiter-chat.accent", accent);
+    AsyncStorage.setItem(KEYS.ACCENT, accent).catch(() => {});
   }, [accent]);
 
-  // Apply font size
   useEffect(() => {
-    document.documentElement.style.setProperty(
-      "--chat-font-size",
-      `${fontSize}px`
-    );
-    localStorage.setItem("jupiter-chat.fontSize", String(fontSize));
+    AsyncStorage.setItem(KEYS.FONT_SIZE, String(fontSize)).catch(() => {});
   }, [fontSize]);
 
-  // Save other settings
   useEffect(() => {
-    localStorage.setItem("jupiter-chat.codeHighlighting", String(codeHighlighting));
+    AsyncStorage.setItem(KEYS.CODE_HL, String(codeHighlighting)).catch(() => {});
   }, [codeHighlighting]);
 
   useEffect(() => {
-    localStorage.setItem("jupiter-chat.dictation", String(dictationEnabled));
-  }, [dictationEnabled]);
-
-  useEffect(() => {
-    localStorage.setItem("jupiter-chat.haptics", String(hapticsEnabled));
+    AsyncStorage.setItem(KEYS.HAPTICS, String(hapticsEnabled)).catch(() => {});
   }, [hapticsEnabled]);
 
   useEffect(() => {
-    localStorage.setItem("jupiter-chat.streamAnim", String(streamAnimation));
+    AsyncStorage.setItem(KEYS.STREAM_ANIM, String(streamAnimation)).catch(() => {});
   }, [streamAnimation]);
 
-  // Trigger mobile vibration if enabled and supported
-  const triggerHaptic = (pattern = 10) => {
-    if (hapticsEnabled && typeof navigator !== "undefined" && navigator.vibrate) {
+  const resolvedTheme =
+    theme === "system" ? (systemScheme === "light" ? "light" : "dark") : theme;
+
+  const palette = useMemo(
+    () => resolvePalette(resolvedTheme, accent),
+    [resolvedTheme, accent]
+  );
+
+  const triggerHaptic = useCallback(
+    (intensity = 10) => {
+      if (!hapticsEnabled) return;
       try {
-        navigator.vibrate(pattern);
+        if (intensity >= 25) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        } else {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
       } catch {}
-    }
-  };
+    },
+    [hapticsEnabled]
+  );
 
   return (
     <ThemeContext.Provider
       value={{
         theme,
+        resolvedTheme,
         setTheme,
         accent,
         setAccent,
@@ -136,13 +104,12 @@ export function ThemeProvider({ children }) {
         setFontSize,
         codeHighlighting,
         setCodeHighlighting,
-        dictationEnabled,
-        setDictationEnabled,
         hapticsEnabled,
         setHapticsEnabled,
         streamAnimation,
         setStreamAnimation,
         triggerHaptic,
+        palette,
         THEMES,
         ACCENTS,
         FONT_SIZES,
@@ -154,9 +121,7 @@ export function ThemeProvider({ children }) {
 }
 
 export function useTheme() {
-  const context = useContext(ThemeContext);
-  if (!context) {
-    throw new Error("useTheme must be used within a ThemeProvider");
-  }
-  return context;
+  const ctx = useContext(ThemeContext);
+  if (!ctx) throw new Error("useTheme must be used within a ThemeProvider");
+  return ctx;
 }

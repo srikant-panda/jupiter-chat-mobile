@@ -1,113 +1,226 @@
-import ShareDialog from "../chat/ShareDialog";
-import { Ghost, Share2 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
 import React, { useState } from "react";
-import { Menu, SquarePen, ChevronDown } from "lucide-react";
+import { View, Text, Pressable, StyleSheet } from "react-native";
+import { Menu, SquarePen, ChevronDown, Ghost, Share2 } from "lucide-react-native";
 import { useChat } from "../../context/ChatContext";
+import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
-import ModelSheet from "../chat/ModelSheet";
+import ModelSheet from "../modals/ModelSheet";
+import ShareModal from "../modals/ShareModal";
 
 export default function MobileHeader({ onOpenDrawer }) {
-  const navigate = useNavigate();
-  const [shareOpen, setShareOpen] = useState(false);
-  const { model, activeChat, newChat, MODEL_METADATA, isSending } = useChat();
-  const { triggerHaptic } = useTheme();
+  const {
+    model,
+    activeChat,
+    newChat,
+    MODEL_METADATA,
+    isSending,
+    isTemporaryChat,
+    toggleTemporaryChat,
+  } = useChat();
+  const { user, requestAuth } = useAuth();
+  const { palette, triggerHaptic } = useTheme();
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const modelName =
     MODEL_METADATA[model]?.name ||
-    model
-      .split("/")
-      .pop()
-      .replace(/:free$/i, "")
-      .replace(/[-_]+/g, " ")
-      .replace(/\b\w/g, (c) => c.toUpperCase());
+    (model === "free"
+      ? "Jupiter Auto"
+      : model
+          .split("/")
+          .pop()
+          .replace(/:free$/i, "")
+          .replace(/[-_]+/g, " ")
+          .replace(/\b\w/g, (c) => c.toUpperCase()));
 
-  const handleOpenModelSheet = () => {
-    triggerHaptic(10);
-    setModelSheetOpen(true);
-  };
-
-  const handleNewChat = () => {
-    triggerHaptic(15);
-    newChat();
-  };
+  const titleText = modelName;
 
   return (
     <>
-      <header className="mobile-header">
-        {/* Left: Menu button */}
-        <div className="mobile-header-left">
-          <button
-            type="button"
-            className="mobile-header-icon-btn"
-            onClick={() => {
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: palette.bgTopbar,
+            borderBottomColor: palette.borderSubtle,
+          },
+        ]}
+      >
+        <View style={styles.left}>
+          <Pressable
+            onPress={() => {
               triggerHaptic(10);
               onOpenDrawer();
             }}
-            aria-label="Open conversation menu"
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            style={styles.iconBtn}
+            accessibilityLabel="Open conversation menu"
           >
-            <Menu size={22} />
-          </button>
-        </div>
+            <Menu size={22} color={palette.textPrimary} />
+          </Pressable>
+        </View>
 
-        {/* Center: Model Selector Pill or Active Topic */}
-        <div className="mobile-header-center">
-          <button
-            type="button"
-            className="mobile-model-pill"
-            onClick={handleOpenModelSheet}
-            aria-label="Select AI Model"
+        <View style={styles.center}>
+          <Pressable
+            onPress={() => {
+              triggerHaptic(10);
+              setModelSheetOpen(true);
+            }}
+            style={[
+              styles.modelPill,
+              {
+                backgroundColor: palette.bgSurfaceSolid,
+                borderColor: palette.borderSubtle,
+              },
+            ]}
           >
-            <span className="mobile-model-indicator-dot" />
-            <span className="mobile-model-pill-text">
-              {activeChat ? activeChat.topic || "Conversation" : modelName}
-            </span>
-            <ChevronDown size={14} className="mobile-model-pill-arrow" />
-          </button>
-        </div>
-
-        {/* Right: New Chat button */}
-        <div className="mobile-header-right">
-          <button
-            className="mobile-header-icon-btn"
-            onClick={() => navigate("/temporary")}
-            aria-label="Start temporary chat"
-          >
-            <Ghost size={19} />
-          </button>
-          {activeChat && (
-            <button
-              className="mobile-header-icon-btn"
-              disabled={isSending}
-              onClick={() => setShareOpen(true)}
-              aria-label="Share chat"
+            <View
+              style={[styles.dot, { backgroundColor: palette.accent }]}
+            />
+            <Text
+              numberOfLines={1}
+              style={[styles.pillText, { color: palette.textPrimary }]}
             >
-              <Share2 size={19} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="mobile-header-icon-btn"
-            onClick={handleNewChat}
-            aria-label="Start new chat"
-          >
-            <SquarePen size={21} />
-          </button>
-        </div>
-      </header>
+              {titleText}
+            </Text>
+            <ChevronDown size={14} color={palette.textSecondary} />
+          </Pressable>
+        </View>
 
-      {shareOpen && activeChat && (
-        <ShareDialog
-          chatId={activeChat._id}
-          onClose={() => setShareOpen(false)}
-        />
-      )}
-      {/* Model Selection Bottom Sheet */}
+        <View style={styles.right}>
+          <Pressable
+            onPress={() => {
+              triggerHaptic(10);
+              toggleTemporaryChat();
+            }}
+            style={styles.iconBtn}
+            accessibilityLabel="Toggle temporary chat"
+          >
+            <Ghost
+              size={19}
+              color={isTemporaryChat ? palette.accent : palette.textPrimary}
+            />
+          </Pressable>
+
+          {activeChat && !isTemporaryChat ? (
+            <Pressable
+              disabled={isSending}
+              onPress={() => setShareOpen(true)}
+              style={[styles.iconBtn, isSending && { opacity: 0.4 }]}
+              accessibilityLabel="Share chat"
+            >
+              <Share2 size={19} color={palette.textPrimary} />
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            onPress={() => {
+              triggerHaptic(15);
+              newChat();
+            }}
+            style={styles.iconBtn}
+            accessibilityLabel="New chat"
+          >
+            <SquarePen size={20} color={palette.textPrimary} />
+          </Pressable>
+
+          {!user ? (
+            <Pressable
+              onPress={() => {
+                triggerHaptic(10);
+                requestAuth("login");
+              }}
+              style={[
+                styles.loginBtn,
+                { backgroundColor: palette.accent },
+              ]}
+              accessibilityLabel="Log in"
+            >
+              <Text style={[styles.loginBtnText, { color: palette.textOnAccent }]}>
+                Log in
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
       <ModelSheet
         open={modelSheetOpen}
         onClose={() => setModelSheetOpen(false)}
       />
+
+      {shareOpen && activeChat ? (
+        <ShareModal
+          chatId={activeChat._id}
+          onClose={() => setShareOpen(false)}
+        />
+      ) : null}
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  header: {
+    height: 54,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderBottomWidth: 1,
+  },
+  left: {
+    flexDirection: "row",
+    alignItems: "center",
+    minWidth: 44,
+  },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+  right: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  loginBtn: {
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 4,
+  },
+  loginBtnText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  modelPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    height: 34,
+    maxWidth: 210,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  dot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  pillText: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+});

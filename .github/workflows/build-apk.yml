@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       backend_url:
-        description: 'Backend API URL (e.g. https://my-backend.com/api or http://192.168.1.15:3000/api)'
+        description: 'Backend API URL (e.g. https://jupiter-chat-backend.onrender.com/api)'
         required: false
-        default: ''
+        default: 'https://jupiter-chat-backend.onrender.com/api'
 
 jobs:
   build-android:
@@ -26,6 +26,7 @@ jobs:
         with:
           node-version: 20
           cache: 'npm'
+          cache-dependency-path: jupiter-chat-mobile/package-lock.json
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -38,35 +39,29 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
 
       - name: Install dependencies
-        run: npm ci || npm install
-
-      - name: Build web application
-        env:
-          VITE_API_URL: ${{ github.event.inputs.backend_url || vars.VITE_API_URL || 'http://10.0.2.2:3000/api' }}
-        run: npm run build
-
-      - name: Sync Capacitor Android
         run: |
-          npx cap add android || true
-          npx cap sync android
-
-      - name: Remove local.properties if present
-        run: rm -f android/local.properties
-
-      - name: Make gradlew executable
-        run: chmod +x android/gradlew
+          cd jupiter-chat-mobile
+          npm ci || npm install
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK with Gradle
+      - name: Make gradlew executable
         run: |
-          cd android
+          cd jupiter-chat-mobile
+          chmod +x android/gradlew
+
+      - name: Build Debug APK with Gradle
+        env:
+          EXPO_PUBLIC_API_URL: ${{ github.event.inputs.backend_url || 'https://jupiter-chat-backend.onrender.com/api' }}
+          EXPO_PUBLIC_SHARE_URL: 'https://jupiter-chat-frontend.vercel.app'
+        run: |
+          cd jupiter-chat-mobile/android
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: jupiter-chat-mobile-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: jupiter-chat-mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
